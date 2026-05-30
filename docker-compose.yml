@@ -1,0 +1,34 @@
+version: "3.9"
+
+services:
+  # One-shot: process a log file and write stats
+  log-processor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: log-processor
+    volumes:
+      - ./sample-data:/data/input:ro
+      - ./output:/data/output
+    environment:
+      INPUT_FILE: "/data/input/access.log"
+      OUTPUT_FILE: "/data/output/stats.ndjson"
+      LOG_FORMAT: "auto"
+      WINDOW: "5m"
+      TOP_N: "10"
+
+  # Continuous tail mode: pipe live logs in via stdin
+  log-processor-live:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: log-processor-live
+    stdin_open: true
+    environment:
+      INPUT_FILE: "-"
+      OUTPUT_FILE: "-"
+      LOG_FORMAT: "json"
+      WINDOW: "1m"
+      TOP_N: "5"
+    profiles:
+      - live

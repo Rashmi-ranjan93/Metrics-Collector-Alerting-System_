@@ -1,0 +1,149 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: log-processor
+
+---
+# ConfigMap for processing config
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-processor-config
+  namespace: log-processor
+data:
+  LOG_FORMAT: "auto"
+  WINDOW: "5m"
+  TOP_N: "10"
+
+---
+# PVC for log input (mount your log directory here)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-input-pvc
+  namespace: log-processor
+spec:
+  accessModes:
+    - ReadOnlyMany
+  resources:
+    requests:
+      storage: 10Gi
+
+---
+# PVC for output stats
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: log-output-pvc
+  namespace: log-processor
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# CronJob: runs every 5 minutes to process new logs
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: log-processor-cron
+  namespace: log-processor
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 240
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: log-processor
+              image: yourorg/log-processor:latest
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - configMapRef:
+                    name: log-processor-config
+              env:
+                - name: INPUT_FILE
+                  value: "/data/input/access.log"
+                - name: OUTPUT_FILE
+                  value: "/data/output/stats.ndjson"
+              volumeMounts:
+                - name: log-input
+                  mountPath: /data/input
+                  readOnly: true
+                - name: log-output
+                  mountPath: /data/output
+              resources:
+                requests:
+                  memory: "128Mi"
+                  cpu: "200m"
+                limits:
+                  memory: "512Mi"
+                  cpu: "1000m"
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+          volumes:
+            - name: log-input
+              persistentVolumeClaim:
+                claimName: log-input-pvc
+                readOnly: true
+            - name: log-output
+              persistentVolumeClaim:
+                claimName: log-output-pvc
+
+---
+# One-shot Job (run manually for immediate processing)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: log-processor-manual
+  namespace: log-processor
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: log-processor
+          image: yourorg/log-processor:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: log-processor-config
+          env:
+            - name: INPUT_FILE
+              value: "/data/input/access.log"
+            - name: OUTPUT_FILE
+              value: "/data/output/stats-manual.ndjson"
+          volumeMounts:
+            - name: log-input
+              mountPath: /data/input
+              readOnly: true
+            - name: log-output
+              mountPath: /data/output
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "200m"
+            limits:
+              memory: "512Mi"
+              cpu: "1000m"
+      volumes:
+        - name: log-input
+          persistentVolumeClaim:
+            claimName: log-input-pvc
+            readOnly: true
+        - name: log-output
+          persistentVolumeClaim:
+            claimName: log-output-pvc
